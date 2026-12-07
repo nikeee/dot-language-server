@@ -94,3 +94,51 @@ TODO: There's an Extension for that.
 For Emacs users, you need to use `lsp-mode` which supports the DOT Language Server out of the box.
 
 ...and you're done!
+
+## Render on save
+
+The server can run a command (by default Graphviz' `dot`) every time a DOT file is saved, for example to keep an SVG next to it up to date. This is off by default. The default command needs [Graphviz](https://graphviz.org/download/) to be installed and on your `PATH`. Enable it in the `dotLanguageServer` settings section of your client:
+
+```jsonc
+{
+	"dotLanguageServer": {
+		"renderOnSave": {
+			"enabled": true
+		}
+	}
+}
+```
+
+This writes `graph.svg` next to `graph.dot`. Set `outputExtension` to a plain extension such as `"png"`, without the leading dot. The built-in `dot` command uses that value for its `-T` flag. Invalid extensions fall back to `svg`.
+
+An optional `command` provides a custom argument list. It runs directly without a shell, so paths with spaces need no extra quoting. Set the render format in the command, for example `-Tpng:cairo`, and pair it with `outputExtension: "png"` to name the file correctly. The server expands two placeholders inside each argument.
+
+| Placeholder | Value |
+|---|---|
+| `${inputFilePath}` | Absolute path of the saved file, e.g. `/home/me/graph.dot` |
+| `${outputFilePath}` | The same path with the extension replaced by `outputExtension`, e.g. `/home/me/graph.svg` |
+
+If the output path would match the input path, the server appends the extension. For example, `outputExtension: "dot"` gives `graph.dot.dot` for `graph.dot`.
+
+If a render is still running when the file is saved again, it is cancelled. Errors (for example `dot` not being installed) are written to the language server's log.
+
+In Neovim with [nvim-lspconfig](https://github.com/neovim/nvim-lspconfig):
+
+```lua
+vim.lsp.config("dotls", {
+  settings = {
+    dotLanguageServer = {
+      renderOnSave = {
+        enabled = true,
+        outputExtension = "png",
+        command = { "dot", "-Tpng", "-Gdpi=150", "-o", "${outputFilePath}", "${inputFilePath}" },
+      },
+    },
+  },
+})
+vim.lsp.enable("dotls")
+```
+
+Or, without nvim-lspconfig, pass the same `settings` table to `vim.lsp.start()` from the [Neovim](#neovim) setup above.
+
+**Security note**: `renderOnSave` is a normal setting, so it can come from anywhere your editor reads settings, including project files such as `.vscode/settings.json`, `.nvim.lua` or `.zed/settings.json`. A project that sets `enabled` and `command` there can make your editor run any program when you save a `.dot` file in it. The language server cannot tell where a setting came from. Protection against untrusted projects is up to your editor's workspace trust (for example VS Code's Restricted Mode or Neovim's `exrc` trust prompt). Do not let untrusted projects provide editor or language server settings.

@@ -1,9 +1,11 @@
+import type { RenderOnSaveSettings } from "./render.js";
+
 // The settings interface describe the server relevant settings part
 export interface Settings {
 	dotLanguageServer: DotLanguageServerSettings;
 }
 
-// These are the example settings we defined in the client's package.json file
+/** The `dotLanguageServer` settings section, after validation. */
 export interface DotLanguageServerSettings {
-	maxNumberOfProblems: number;
+	renderOnSave: RenderOnSaveSettings;
 }

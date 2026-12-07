@@ -4,9 +4,16 @@ import * as lsp from "vscode-languageserver";
 import { TextDocumentSyncKind } from "vscode-languageserver";
 import { TextDocument } from "vscode-languageserver-textdocument";
 
-// import type { DotLanguageServerSettings } from "./types.js";
+import { createRenderer, normalizeRenderOnSaveSettings } from "./render.js";
+import type { DotLanguageServerSettings, Settings } from "./types.js";
 
-// const defaultSettings: DotLanguageServerSettings = { maxNumberOfProblems: 100 };
+/** Turns whatever the client sent as `dotLanguageServer` section into valid settings. */
+function normalizeSettings(raw: unknown): DotLanguageServerSettings {
+	const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+	return {
+		renderOnSave: normalizeRenderOnSaveSettings(r.renderOnSave),
+	};
+}
 
 export function runServer(connection: lsp.Connection) {
 	if (!connection) throw "connection is missing";
@@ -23,12 +30,19 @@ export function runServer(connection: lsp.Connection) {
 
 	// After the server has started the client sends an initialize request. The server receives
 	// in the passed params the rootPath of the workspace plus the client capabilities.
-	connection.onInitialize((_params): lsp.InitializeResult => {
-		// const a = _params.capabilities?.textDocument?.publishDiagnostics?.relatedInformation;
+	let hasConfigurationCapability = false;
+
+	connection.onInitialize((params): lsp.InitializeResult => {
+		hasConfigurationCapability = !!params.capabilities.workspace?.configuration;
 
 		return {
 			capabilities: {
-				textDocumentSync: TextDocumentSyncKind.Full,
+				textDocumentSync: {
+					openClose: true,
+					change: TextDocumentSyncKind.Full,
+					// We need didSave for render on save
+					save: { includeText: false },
+				},
 				completionProvider: {
 					triggerCharacters: ["="],
 					resolveProvider: false, // TODO: Maybe support this
@@ -222,14 +236,13 @@ export function runServer(connection: lsp.Connection) {
 		return validateDocument(doc, ast);
 	});
 
-	// let currentSettings: DotLanguageServerSettings = { ...defaultSettings };
+	// Settings pushed by clients that do not support workspace/configuration
+	let pushedSettings = normalizeSettings(undefined);
 
 	// The settings have changed. Is send on server activation as well.
-	connection.onDidChangeConfiguration(async _change => {
-		// const newSettings = (change.settings as Settings).dotLanguageServer;
-		// if (newSettings) {
-		//   currentSettings = newSettings;
-		// }
+	connection.onDidChangeConfiguration(async change => {
+		const settings = change.settings as Partial<Settings> | null | undefined;
+		pushedSettings = normalizeSettings(settings?.dotLanguageServer);
 
 		rebuildAll();
 		await validateAll();
@@ -271,6 +284,41 @@ export function runServer(connection: lsp.Connection) {
 	});
 
 	documents.onDidOpen(params => updateAst(params.document.uri, params.document));
+
+	/** Settings for a document. Asks the client if it supports that, otherwise uses pushed settings. */
+	async function getSettings(uri: string): Promise<DotLanguageServerSettings> {
+		if (!hasConfigurationCapability) return pushedSettings;
+
+		try {
+			return normalizeSettings(
+				await connection.workspace.getConfiguration({
+					scopeUri: uri,
+					section: "dotLanguageServer",
+				}),
+			);
+		} catch (e) {
+			connection.console.error(`Could not read settings: ${String(e)}`);
+			return normalizeSettings(undefined);
+		}
+	}
+
+	const renderer = createRenderer();
+
+	documents.onDidSave(async e => {
+		const uri = e.document.uri;
+		const { renderOnSave } = await getSettings(uri);
+		const result = await renderer.renderOnSave(uri, renderOnSave);
+
+		if (result.kind === "failed") {
+			connection.console.error(
+				`Render on save failed for ${result.input}: ${result.message}`,
+			);
+		}
+	});
+
+	// Renders are not aborted on close or shutdown: editors often save and exit right away (`:wq`).
+	// The command keeps running after the server exited, unless it writes to stdout/stderr after
+	// that (e.g. a late Graphviz warning), which kills it with SIGPIPE.
 
 	const invalidRequest = () =>
 		new rpc.ResponseError<void>(rpc.ErrorCodes.InvalidRequest, "Invalid request");
