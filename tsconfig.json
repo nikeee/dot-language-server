@@ -17,6 +17,8 @@
     "skipLibCheck": true,
     "skipDefaultLibCheck": true,
     "resolveJsonModule": true,
+    // Allows tests to import .ts files directly, so they can run with node --test
+    "rewriteRelativeImportExtensions": true,
 
     "rootDir": "src",
     "outDir": "lib",
